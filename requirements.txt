@@ -1,0 +1,6 @@
+anthropic>=0.40.0
+google-genai>=0.5.0
+langgraph>=0.2.0
+langgraph-checkpoint-sqlite>=1.0.0
+python-dotenv>=1.0.0
+markdown>=3.6
