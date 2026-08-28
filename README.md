@@ -11,12 +11,7 @@ gaps with a targeted follow-up pass, then writes a cited report with an honest
 
 ## How it works
 
-```mermaid
-flowchart LR
-    A[Plan] --> B[Research]
-    B --> C[Review]
-    C --> D[Write & Finish]
-```
+![Deep Research Agent architecture — Plan, Research, Review, and Write agents, with a shared Memory store feeding the critic persona and the judge](assets/architecture.png)
 
 - **Plan** — a few clarifying questions about your goals, then a draft research outline.
   A second AI voice (a domain-expert persona, cached per subject) debates the plan
