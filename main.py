@@ -21,10 +21,14 @@ from langgraph.types import Command
 
 from config import load_config
 from graph import build_graph
-from agents import spec_agent_a, checkpoint_judge
+from agents import spec_agent_a, checkpoint_judge, report_editor
 import logging_utils
 
 RUN_STATE_DIR = os.path.join(os.path.dirname(__file__), "run_state")
+
+# Original run + one Opus-5-driven revision. Each round re-runs the whole
+# pipeline, so this multiplies cost linearly — raise with care.
+MAX_REVISION_ROUNDS = 2
 
 
 def run_intake(config, topic: str, max_turns: int) -> str:
@@ -86,7 +90,10 @@ def main():
     parser.add_argument("--intake-turns", type=int, default=3, help="cap on back-and-forth questions from Agent A")
     parser.add_argument("--manual-checkpoint", action="store_true",
                          help="ask a human at the checkpoint instead of the auto Checkpoint Judge")
+    parser.add_argument("--max-revision-rounds", type=int, default=MAX_REVISION_ROUNDS,
+                         help="total pipeline passes: 1 = no editorial revision, 2 = one revision, etc.")
     args = parser.parse_args()
+    max_revision_rounds = args.max_revision_rounds
 
     config = load_config(args.profile)
     print(f"Profile: {config.profile} | Reasoning provider: {config.reasoning_provider}")
@@ -94,38 +101,66 @@ def main():
     user_goals = run_intake(config, args.topic, args.intake_turns)
 
     run_id = uuid.uuid4().hex[:10]
-    run_dir = os.path.join(RUN_STATE_DIR, run_id)
-    os.makedirs(run_dir, exist_ok=True)
-    logging_utils.set_run_dir(run_dir)
-    print(f"Logging every agent call to: {os.path.join(run_dir, 'agent_log.jsonl')}")
+    base_run_dir = os.path.join(RUN_STATE_DIR, run_id)
+    os.makedirs(base_run_dir, exist_ok=True)
 
-    db_path = os.path.join(run_dir, "checkpoint.sqlite")
-    with SqliteSaver.from_conn_string(db_path) as checkpointer:
-        graph = build_graph(config, checkpointer)
-        thread_config = {"configurable": {"thread_id": run_id}}
+    result = None
+    for revision_round in range(1, max_revision_rounds + 1):
+        run_dir = os.path.join(base_run_dir, f"rev-{revision_round}")
+        os.makedirs(run_dir, exist_ok=True)
+        logging_utils.set_run_dir(run_dir)
+        print(f"\n=== Revision {revision_round}/{max_revision_rounds} ===")
+        print(f"Logging every agent call to: {os.path.join(run_dir, 'agent_log.jsonl')}")
 
-        initial_state = {
-            "run_id": run_id,
-            "profile": config.profile,
-            "topic": args.topic,
-            "user_goals": user_goals,
-            "run_dir": run_dir,
-        }
+        db_path = os.path.join(run_dir, "checkpoint.sqlite")
+        with SqliteSaver.from_conn_string(db_path) as checkpointer:
+            graph = build_graph(config, checkpointer)
+            thread_config = {"configurable": {"thread_id": run_id}}
 
-        result = graph.invoke(initial_state, config=thread_config)
+            initial_state = {
+                "run_id": run_id,
+                "profile": config.profile,
+                "topic": args.topic,
+                "user_goals": user_goals,
+                "run_dir": run_dir,
+            }
 
-        if "__interrupt__" in result:
-            payload = result["__interrupt__"][0].value
-            if args.manual_checkpoint:
-                verdict = collect_checkpoint_verdict(payload["critique_list"])
-            else:
-                verdict = checkpoint_judge.auto_judge_checkpoint(
-                    config, payload["critique_list"], result["plan_final"]["tree_outline"]
-                )
-            result = graph.invoke(Command(resume=verdict), config=thread_config)
+            result = graph.invoke(initial_state, config=thread_config)
 
-    print(f"\nDone. Report: {result.get('final_report_html_path')}")
-    print(f"Run state: {run_dir}")
+            if "__interrupt__" in result:
+                payload = result["__interrupt__"][0].value
+                if args.manual_checkpoint:
+                    verdict = collect_checkpoint_verdict(payload["critique_list"])
+                else:
+                    verdict = checkpoint_judge.auto_judge_checkpoint(
+                        config, payload["critique_list"], result["plan_final"]["tree_outline"]
+                    )
+                result = graph.invoke(Command(resume=verdict), config=thread_config)
+
+        print(f"\nRevision {revision_round} report: {result.get('final_report_html_path')}")
+
+        if revision_round == max_revision_rounds:
+            break
+
+        print(f"\n--- Report Editor: {config.editor_provider} reviewing the finished report ---")
+        review = report_editor.review_report(
+            config, args.topic, user_goals, result.get("research_contract", {}),
+            result.get("plan_final", {}).get("tree_outline", []),
+            result["final_report_md"], result.get("citations_report", []),
+            result.get("currency_report", []),
+        )
+        print(f"  Overall: {review.get('overall_assessment', '(no summary)')}")
+        for item in review.get("issues", []):
+            print(f"  [{item.get('severity')}] {item.get('area')} ({item.get('category')}): {item.get('problem')}")
+
+        feedback = report_editor.format_feedback_for_intake(review, revision_round)
+        if not feedback:
+            print("  No high/medium-severity issues found — stopping here.")
+            break
+        user_goals = user_goals + "\n\n" + feedback
+
+    print(f"\nDone. Final report: {result.get('final_report_html_path')}")
+    print(f"Run state: {base_run_dir}")
 
 
 if __name__ == "__main__":

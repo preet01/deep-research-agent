@@ -1,4 +1,10 @@
 .env
+.env.*
+!.env.example
+settings.env
+personal/
+questions-to-try
+scratch/
 .venv/
 __pycache__/
 *.pyc
@@ -6,3 +12,6 @@ run_state/
 memory/
 *.db
 .DS_Store
+ui/logs.jsonl
+knowledge/*
+!knowledge/README.md

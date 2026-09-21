@@ -16,9 +16,10 @@ class Finding:
     text: str
     source_url: str
     source_title: str
-    segment_text: str  # the exact grounded span, from Gemini's groundingSupports
+    segment_text: str  # stored passage, search snippet, or grounded/generated span
     confidence: float
     round: int
+    evidence_kind: str = "legacy_generated_segment"
 
 
 @dataclass
@@ -75,6 +76,20 @@ class Tree:
             lines.append("  " * indent + f"- {name} ({len(child.leaves)} leaves)")
             lines.append(self.outline(child, indent + 1))
         return "\n".join(l for l in lines if l)
+
+    def evidence_summary(self, max_chars: int = 14000) -> str:
+        """Human/model-readable evidence, not just branch names and counts."""
+        lines = []
+        for path, finding in self.all_leaves_with_path():
+            location = " > ".join(path) or "Unsorted"
+            status = finding.evidence_kind.replace("_", " ")
+            lines.append(
+                f"[{location}] {finding.segment_text}\n"
+                f"Source: {finding.source_title} — {finding.source_url or '(no source URL)'} "
+                f"({status})"
+            )
+        text = "\n\n".join(lines)
+        return text[:max_chars] + ("\n[additional evidence omitted from this review packet]" if len(text) > max_chars else "")
 
     def all_leaves_with_path(self, node=None, path=()) -> list[tuple[list[str], Finding]]:
         node = node or self.root

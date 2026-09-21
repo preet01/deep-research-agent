@@ -14,14 +14,16 @@ import inspect
 import json
 import os
 import time
+from contextvars import ContextVar
 
-_current_log_path = None
+# Each web run has its own worker thread. A context-local path prevents two
+# simultaneous research runs from accidentally writing into each other's log.
+_current_log_path = ContextVar("current_log_path", default=None)
 
 
 def set_run_dir(run_dir: str):
-    global _current_log_path
     os.makedirs(run_dir, exist_ok=True)
-    _current_log_path = os.path.join(run_dir, "agent_log.jsonl")
+    _current_log_path.set(os.path.join(run_dir, "agent_log.jsonl"))
 
 
 def _caller_stage() -> str:
@@ -36,7 +38,8 @@ def _caller_stage() -> str:
 
 
 def log_call(system: str, user_message: str, response: str, provider: str, extra: dict = None):
-    if not _current_log_path:
+    log_path = _current_log_path.get()
+    if not log_path or not os.path.isdir(os.path.dirname(log_path)):
         return  # logging not initialized (e.g. a standalone unit test) — silently skip
     entry = {
         "ts": time.time(),
@@ -48,5 +51,5 @@ def log_call(system: str, user_message: str, response: str, provider: str, extra
     }
     if extra:
         entry.update(extra)
-    with open(_current_log_path, "a") as fh:
+    with open(log_path, "a") as fh:
         fh.write(json.dumps(entry) + "\n")

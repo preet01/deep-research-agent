@@ -11,10 +11,9 @@ paraphrasing. graph.py's node_report_assembly was reordered to write sections
 first, then run this check against the actual written section text, then write
 the "Confidence & gaps" section last, using the real verdicts.
 
-The optional full-page web_fetch deep-check (llm_clients.call_claude_web_fetch)
-is NOT wired in here yet — see that function's docstring for why. This version
-checks against the stored segment only, which is still a real drift-check, just
-not the "fetch the whole page" upgrade.
+The optional full-page fetch-and-archive deep-check is not wired in yet. This
+version checks against the stored, provenance-labelled evidence. It is a real
+drift check, but not the future "fetch the original page" upgrade.
 """
 
 import json

@@ -1,0 +1,48 @@
+/* Progressive disclosure and consistent navigation across the whole flow. */
+(()=>{
+ const $=id=>document.getElementById(id);
+ document.title='Good Pick — find your next good thing';
+ document.querySelector('.hero h1').textContent='A little less searching.';
+ document.querySelector('.hero>p:last-child').textContent='Find what fits. Understand the trade-offs. Get on with your day.';
+ document.querySelector('.hint').textContent='A few useful questions. Thoughtful research. A clear place to start.';
+ document.querySelectorAll('[data-category]').forEach(b=>b.textContent=({shopping:'Buy',travel:'Travel',dining:'Eat',general:'Explore'})[b.dataset.category]);
+ const actions=document.createElement('div');actions.className='header-actions';
+ const historyButton=document.createElement('button'),settingsButton=document.createElement('button');
+ historyButton.type=settingsButton.type='button';historyButton.textContent='History';settingsButton.textContent='Preferences';settingsButton.id='openSettings';
+ const newButton=document.createElement('button');newButton.type='button';newButton.textContent='New';newButton.className='new-choice';newButton.setAttribute('aria-label','Start a new decision');newButton.onclick=()=>window.startNew();
+ actions.append(newButton,historyButton,settingsButton);document.querySelector('.brand').append(actions);
+ const dialog=document.createElement('dialog');dialog.className='settings-dialog';dialog.setAttribute('aria-labelledby','settingsTitle');
+ const head=document.createElement('div');head.className='dialog-head';
+ const title=document.createElement('h2');title.id='settingsTitle';title.textContent='Make it more you.';
+ const close=document.createElement('button');close.type='button';close.textContent='×';close.setAttribute('aria-label','Close preferences');head.append(title,close);dialog.append(head);
+ const preferences=document.querySelector('.preferences');preferences.open=true;preferences.querySelector('summary').hidden=true;
+ preferences.querySelector('p').textContent='Optional defaults for future decisions. Saved on this computer and shared with research providers when used. Your request always takes priority.';
+ dialog.append(preferences,document.querySelector('.use-preferences'),document.querySelector('.advanced'));document.body.append(dialog);
+ settingsButton.onclick=()=>dialog.showModal();close.onclick=()=>dialog.close();dialog.addEventListener('click',e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();}});
+ const layout=document.querySelector('.app-layout'),main=document.querySelector('main.page');
+ const scrim=document.createElement('button');scrim.type='button';scrim.className='history-scrim';scrim.setAttribute('aria-label','Close history');scrim.hidden=true;layout.prepend(scrim);
+ historyButton.onclick=()=>{$('showHistory').click();$('hideHistory').focus();};scrim.onclick=()=>$('hideHistory').click();
+ $('hideHistory').addEventListener('click',()=>{main.inert=false;historyButton.focus();});
+ new MutationObserver(()=>{const open=!layout.classList.contains('history-hidden');scrim.hidden=!open;main.inert=open;historyButton.setAttribute('aria-expanded',String(open));}).observe(layout,{attributes:true,attributeFilter:['class']});
+ $('history').addEventListener('keydown',e=>{if(e.key==='Escape'){$('hideHistory').click();return;}if(e.key==='Tab'){const items=[...$('history').querySelectorAll('button')].filter(b=>!b.hidden&&b.offsetParent!==null);const first=items[0],last=items.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
+ $('historyList').addEventListener('click',e=>{if(e.target.closest('.history-open'))$('hideHistory').click();});
+ $('newResearch').addEventListener('click',()=>$('hideHistory').click());
+ layout.classList.add('history-hidden');$('history').setAttribute('aria-hidden','true');historyButton.setAttribute('aria-expanded','false');
+ $('startPipeline').textContent='Find my options';
+ document.querySelector('.autopilot strong').textContent='Handle follow-up research for me';
+ document.querySelector('.autopilot small').textContent='Keep going without asking me to review research gaps.';
+ new MutationObserver(()=>{if(!$('intake').hidden){$('intakeTitle').textContent=$('intakeFields').children.length===1?'One thing before we start.':'A little context goes a long way.';$('intakeLead').textContent='Only the details that could change your options.';}}).observe($('intake'),{attributes:true,attributeFilter:['hidden']});
+ const syncView=()=>{document.body.dataset.view=$('userRow').hidden?'home':'decision';};syncView();new MutationObserver(syncView).observe($('userRow'),{attributes:true,attributeFilter:['hidden']});
+ $('checking').setAttribute('role','status');$('error').setAttribute('role','alert');
+ new MutationObserver(()=>{document.querySelectorAll('.intake-question').forEach((field,i)=>{const label=field.querySelector('label');label.id='question-label-'+i;field.querySelector('.choices').setAttribute('role','group');field.querySelector('.choices').setAttribute('aria-labelledby',label.id);field.querySelector('textarea').setAttribute('aria-labelledby',label.id);field.querySelectorAll('.choice').forEach(b=>b.setAttribute('aria-pressed',String(b.classList.contains('selected'))));});}).observe($('intakeFields'),{childList:true,subtree:true,attributes:true,attributeFilter:['class']});
+ const questionHints={primary_use:'This tells us what should lead the recommendation.',budget:'This keeps the options realistic from the start.',location:'This keeps every suggestion practical to reach.',occasion:'This helps match the choice to the moment.',travel_style:'This changes which destinations fit.',dates:'This changes what is feasible.',origin:'This changes travel time and value.',must_have:'This filters out choices you would regret.',dealbreaker:'This filters out choices you would regret.',party_size:'This makes sure the option works for everyone.'};
+ const improveQuestions=()=>document.querySelectorAll('.intake-question').forEach((question,index)=>{const label=question.querySelector('label');if(!label||label.dataset.improved)return;label.dataset.improved='true';label.dataset.number=String(index+1);const hint=document.createElement('p');hint.className='question-help';hint.textContent=questionHints[question.dataset.field]||'Choose the direction that would make the biggest difference.';label.after(hint);});
+ new MutationObserver(improveQuestions).observe($('intakeFields'),{childList:true});
+ const frame=$('reportFrame');let resize;
+ frame.addEventListener('load',()=>{try{
+  const doc=frame.contentDocument;if(!doc||!doc.body)return;
+  if(resize)resize.disconnect();
+  const style=doc.createElement('style');style.textContent='body{background:#fff!important;color:#233b30!important;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif!important;margin:0!important}.shell{max-width:none!important;padding:24px!important}.report-header,.toc,.report-footer{display:none!important}.layout{display:block!important}article{max-width:none!important}h2,h3{color:#233b30!important;letter-spacing:-.4px}h2{font-family:Georgia,serif!important;font-size:25px!important;font-weight:400!important;margin-top:28px!important}h2:first-child{margin-top:0!important}h3{font-size:18px!important}p,li{font-size:14px!important;line-height:1.75!important}a{color:#337353!important}details{border:1px solid #dfe5dd;border-radius:10px;padding:12px 14px;margin:20px 0}summary{cursor:pointer;font-size:12px!important;color:#657469}table{font-size:12px!important;display:block;max-width:100%;overflow:auto}';doc.head.append(style);
+  const fit=()=>{const content=doc.querySelector('.shell')||doc.body;frame.style.height=Math.ceil(content.getBoundingClientRect().height+8)+'px';};resize=new ResizeObserver(fit);resize.observe(doc.body);fit();
+ }catch(e){/* External results retain their normal iframe height. */}});
+})();

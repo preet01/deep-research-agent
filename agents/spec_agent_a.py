@@ -12,7 +12,9 @@ question 1, since it writes all of them before seeing any answer. Traded
 deliberately: fewer API calls, in exchange for losing that adaptivity.
 """
 
+import json
 import re
+from typing import Optional
 
 from llm_clients import call_llm
 
@@ -50,7 +52,60 @@ Output format, exactly, nothing else — one numbered line per question:
 2. <question text>
 ..."""
 
-BREAKDOWN_SYSTEM = """You are Spec Agent A. Given a fixed topic and a conversation with
+INTAKE_OPTIONS_SYSTEM = """You are the intake architect for a research system.
+First understand what the person is trying to accomplish, then ask only questions
+whose answers would materially change the research or final format.
+
+Classify intent as exactly one of: "learning", "recommendation", "planning",
+"comparison", "briefing", "investigation", or "general". The Topic is fixed;
+never replace it with a related goal.
+
+Choose report_style: learning="teaching_journey", recommendation="decision_guide",
+planning="practical_plan", comparison="comparison", briefing="expert_briefing",
+and investigation/general="research_guide".
+
+For learning, ask about starting point and depth only when unclear. Do not ask
+that for restaurant, shopping, or travel recommendations. For recommendations,
+ask about constraints such as location, occasion, budget, or exclusions. For
+planning, ask about time, people, budget, pace, and constraints. Do not repeat
+information already supplied. It is valid to ask no questions when good defaults
+are clear.
+
+For consumer decisions, ask only for missing information that could change the
+choice. Use saved preferences as defaults; the current request wins. Start with
+the decision driver — the outcome, trade-off, or constraint most likely to
+change the recommendation — rather than a vague request for preferences.
+
+Make the questions feel like a helpful conversation, not a form. Each question
+must name why the answer matters to the decision in plain language and offer
+answers that are real, mutually distinct directions. Never ask boilerplate such
+as "What is your budget?" or "What are your preferences?" in isolation.
+
+Use these domain patterns when the detail is missing:
+- Shopping: intended use, a realistic spending ceiling, then a decisive
+  must-have or deal-breaker. Example: "What should these headphones be best at
+  for you?" rather than "What features do you want?"
+- Dining: neighborhood or travel radius, occasion/party, then food, atmosphere,
+  or price level that would make the evening work. Do not ask for facts already
+  in the request.
+- Travel: departure point and dates/flexibility when absent, then travel style,
+  group needs, or total-trip budget only if those would meaningfully change the
+  destination. Do not turn a simple getaway into a long planning questionnaire.
+
+Location for dining and origin/date flexibility for travel are material facts to
+clarify, not invent. Group essential questions into this one brief intake. It
+is valid to ask no questions when a useful, well-supported default is clear.
+
+Return up to {max_questions} questions. Every question has 2-4 short, concrete
+choices; the interface adds "Write my own", so do not add an other option.
+Phrase question text as one warm, specific sentence. Choices should be concise
+enough to scan, and each should represent a meaningful recommendation path.
+
+Return only valid JSON in this exact shape:
+{"intent":"learning","report_style":"teaching_journey","assumed_knowledge":"new|some_basics|experienced|not_applicable","depth":"quick|guided|deep","questions":[{"field":"starting_point","question":"one concise question","options":["choice 1","choice 2"]}]}
+"""
+
+BREAKDOWN_SYSTEM = """You are Spec Agent A. Given a fixed topic, a research contract, and a conversation with
 the user about their goals, write two things:
 
 1. A structured breakdown of the ask — as many labeled lines as are actually needed
@@ -63,17 +118,19 @@ the user about their goals, write two things:
    research report tree, not a document outline — branches should be topic areas
    a search could go investigate, not just section headers.
 
-Hard constraint: every branch must describe the TOPIC itself, not the subject
-matter the user mentioned wanting to learn. Example: if the topic is "good product
-management courses" and the user mentioned wanting to join an AI company, correct
-branches look like "Landscape of AI-focused PM courses" or "Courses covering
-technical/AI PM skills" — NOT "LLM evaluation pipelines" or "Inference
-infrastructure," which are the subject matter itself, not courses about it. Before
-finalizing, check every branch name against this: "would a search on this branch
-return courses/programs/resources, or would it return content that teaches the
-skill directly?" If it's the latter, rewrite the branch. Use the user's stated
-goals only to decide which courses/angles to prioritize, never to replace the
-topic with the goal.
+Hard constraint: every branch must serve the Topic and the research contract.
+Do not import a format from another domain. For learning, branches must form a
+prerequisite-aware sequence: begin with the simplest idea needed, then move
+through the next problem or change, and reserve specialist debates for later.
+For recommendations, branches should support a decision: prioritize concrete
+options, fit, constraints, and current availability. Do not make generic
+logistics the first or largest branch unless the user specifically asks for it.
+For consumer decisions, organize around candidates, decisive trade-offs, and
+feasibility. Do not preselect familiar product generations before searching.
+Carry consumer category policy and user constraints into the breakdown so every
+search receives them. Exclude criteria that cannot affect the choice.
+For plans, they should support practical action. Do not create a "courses" or "resources" section unless
+the Topic itself asks for courses or resources.
 
 Output format, exactly:
 BREAKDOWN:
@@ -98,9 +155,57 @@ def draft_intake_questions(config, topic: str, max_questions: int) -> list[str]:
     return questions[:max_questions]
 
 
-def draft_breakdown_and_plan(config, topic: str, user_goals: str) -> tuple[str, list[str]]:
+def draft_research_contract(config, topic: str, max_questions: int) -> dict:
+    """Classify the request and draft only the intake needed for that intent."""
+    reply = call_llm(
+        config,
+        INTAKE_OPTIONS_SYSTEM.replace("{max_questions}", str(max_questions)),
+        f"Topic: {topic}",
+        max_tokens=1024,
+    )
+    try:
+        start, end = reply.find("{"), reply.rfind("}")
+        payload = json.loads(reply[start:end + 1])
+    except (json.JSONDecodeError, TypeError):
+        return {"intent": "general", "report_style": "research_guide", "assumed_knowledge": "not_applicable", "depth": "guided", "questions": []}
+
+    questions = []
+    for item in payload.get("questions", []):
+        if not isinstance(item, dict):
+            continue
+        question = item.get("question")
+        options = item.get("options")
+        field = item.get("field")
+        if not isinstance(question, str) or not isinstance(options, list):
+            continue
+        cleaned_options = [option.strip() for option in options if isinstance(option, str) and option.strip()]
+        if question.strip() and 2 <= len(cleaned_options) <= 4:
+            questions.append({
+                "field": field.strip() if isinstance(field, str) and field.strip() else f"answer_{len(questions) + 1}",
+                "question": question.strip(), "options": cleaned_options,
+            })
+    intent = payload.get("intent")
+    style = payload.get("report_style")
+    knowledge = payload.get("assumed_knowledge")
+    depth = payload.get("depth")
+    return {
+        "intent": intent if intent in {"learning", "recommendation", "planning", "comparison", "briefing", "investigation", "general"} else "general",
+        "report_style": style if style in {"teaching_journey", "decision_guide", "practical_plan", "comparison", "expert_briefing", "research_guide"} else "research_guide",
+        "assumed_knowledge": knowledge if knowledge in {"new", "some_basics", "experienced", "not_applicable"} else "not_applicable",
+        "depth": depth if depth in {"quick", "guided", "deep"} else "guided",
+        "questions": questions[:max_questions],
+    }
+
+
+def draft_intake_choices(config, topic: str, max_questions: int) -> list[dict]:
+    """Backward-compatible question-only view used by the command-line flow."""
+    return draft_research_contract(config, topic, max_questions)["questions"]
+
+
+def draft_breakdown_and_plan(config, topic: str, user_goals: str, research_contract: Optional[dict] = None) -> tuple[str, list[str]]:
     """Returns (breakdown_text, tree_outline_lines)."""
-    user_message = f"Topic: {topic}\n\nWhat the user told Agent A during intake:\n{user_goals}"
+    contract_text = json.dumps(research_contract or {"intent": "general", "report_style": "research_guide"})
+    user_message = f"Topic: {topic}\n\nResearch contract:\n{contract_text}\n\nWhat the user told Agent A during intake:\n{user_goals}"
     reply = call_llm(config, BREAKDOWN_SYSTEM, user_message, extended_thinking=True, max_tokens=2048)
 
     breakdown, tree_lines = "", []

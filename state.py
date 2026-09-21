@@ -17,6 +17,7 @@ class RunState(TypedDict, total=False):
     profile: str
     topic: str
     user_goals: str
+    research_contract: dict  # intent, report style, reader starting point, depth, and intake answers
 
     breakdown: str  # Agent A's structured decomposition of the ask
     plan_versions: list[dict]  # each: {"round": int, "tree_outline": list[str], "author": "A"|"B", "text": str}
@@ -41,10 +42,11 @@ class RunState(TypedDict, total=False):
     total_search_calls: int
 
     critique_list: list[CritiqueItem]
-    checkpoint_verdict: dict  # {"approved_ids": [...], "rejected_ids": [...], "notes": {id: str}}
+    checkpoint_verdict: dict  # {"approved_ids": [...], "rejected_ids": [...], "notes": {id: str}, "feedback": str}
 
     report_draft: str
     citations_report: list[dict]
+    currency_report: list[dict]
     final_report_md: str
     final_report_html_path: str
 
